@@ -86,6 +86,20 @@
         <button class="toast-close" @click="toastMessage = ''">×</button>
       </div>
 
+      <!-- Low Stock Warning Banner -->
+      <div v-if="lowStockBanner" class="low-stock-banner">
+        <div class="low-stock-banner-content">
+          <span class="low-stock-icon">⚠️</span>
+          <span>
+            <strong>Peringatan Stok Rendah:</strong>
+            Stok <strong>{{ lowStockBanner.materialName }}</strong> kini tersisa
+            <strong>{{ lowStockBanner.stockAfter }} {{ lowStockBanner.unit }}</strong>
+            (≤ 10). Segera lakukan pengisian ulang stok.
+          </span>
+        </div>
+        <button class="toast-close" @click="lowStockBanner = null">×</button>
+      </div>
+
       <!-- Data Table Card -->
       <div class="table-card">
         <div v-if="loading" class="loading-state">
@@ -115,7 +129,7 @@
                 <th>Harga Satuan</th>
                 <th>Stok</th>
                 <th>Deskripsi & Spesifikasi</th>
-                <th style="width: 140px; text-align: center;">Aksi</th>
+                <th style="width: 280px; text-align: center;">Aksi</th>
               </tr>
             </thead>
             <tbody>
@@ -139,6 +153,20 @@
                 <td class="text-muted text-sm">{{ item.description || '-' }}</td>
                 <td class="text-center">
                   <div class="action-buttons">
+                    <button
+                      class="btn-action btn-movement"
+                      @click="openMovementModal(item)"
+                      title="Catat Mutasi Stok"
+                    >
+                      🔄 Catat Mutasi
+                    </button>
+                    <button
+                      class="btn-action btn-history"
+                      @click="openHistoryModal(item)"
+                      title="Lihat Riwayat Mutasi"
+                    >
+                      📜 Riwayat
+                    </button>
                     <button
                       class="btn-action btn-edit"
                       @click="openEditModal(item)"
@@ -290,6 +318,192 @@
         </div>
       </div>
     </div>
+
+    <!-- Modal Form Catat Mutasi Stok -->
+    <div v-if="showMovementModal" class="modal-backdrop" @click.self="closeMovementModal">
+      <div class="modal-card">
+        <div class="modal-header">
+          <h3>Catat Mutasi Stok</h3>
+          <button class="modal-close" @click="closeMovementModal">×</button>
+        </div>
+
+        <div v-if="movementErrors.general" class="alert alert-error">
+          <span>{{ movementErrors.general }}</span>
+        </div>
+
+        <form @submit.prevent="handleSaveMovement" novalidate>
+          <div class="modal-body">
+            <div v-if="selectedMaterial" class="material-summary">
+              <div>
+                <div class="font-bold text-dark">{{ selectedMaterial.name }}</div>
+                <div class="text-muted text-sm">{{ selectedMaterial.category }}</div>
+              </div>
+              <span :class="['stock-tag', selectedMaterial.stock <= 10 ? 'stock-low' : 'stock-ok']">
+                Stok saat ini: {{ selectedMaterial.stock }} {{ selectedMaterial.unit || 'Pcs' }}
+              </span>
+            </div>
+
+            <div class="form-row">
+              <div class="form-group col-6">
+                <label for="movement-type">Tipe Mutasi <span class="required">*</span></label>
+                <select id="movement-type" v-model="movementForm.type">
+                  <option value="in">Masuk (in)</option>
+                  <option value="out">Keluar (out)</option>
+                </select>
+                <span v-if="movementErrors.type" class="field-error">{{ movementErrors.type[0] }}</span>
+              </div>
+
+              <div class="form-group col-6">
+                <label for="movement-quantity">
+                  Jumlah ({{ selectedMaterial?.unit || 'Pcs' }}) <span class="required">*</span>
+                </label>
+                <input
+                  id="movement-quantity"
+                  v-model="movementForm.quantity"
+                  type="number"
+                  step="any"
+                  placeholder="Misal: 10"
+                />
+                <span v-if="movementErrors.quantity" class="field-error">{{ movementErrors.quantity[0] }}</span>
+              </div>
+            </div>
+
+            <div class="form-group">
+              <label for="movement-reference">Kode Referensi (Opsional)</label>
+              <input
+                id="movement-reference"
+                v-model="movementForm.reference_code"
+                type="text"
+                maxlength="50"
+                placeholder="Misal: SJ-001 atau NOTA-2026-01"
+              />
+              <span v-if="movementErrors.reference_code" class="field-error">
+                {{ movementErrors.reference_code[0] }}
+              </span>
+            </div>
+
+            <div class="form-group">
+              <label for="movement-note">
+                Catatan
+                <span v-if="isNoteLikelyRequired" class="required">*</span>
+              </label>
+              <textarea
+                id="movement-note"
+                v-model="movementForm.note"
+                rows="3"
+                maxlength="500"
+                placeholder="Alasan mutasi / keterangan pemakaian (wajib min. 10 karakter jika mutasi keluar membuat stok akhir ≤ 10)"
+              ></textarea>
+              <span v-if="movementErrors.note" class="field-error">{{ movementErrors.note[0] }}</span>
+              <span v-else class="field-hint">
+                Wajib diisi minimal 10 karakter apabila mutasi keluar membuat stok akhir ≤ 10.
+              </span>
+            </div>
+          </div>
+
+          <div class="modal-footer">
+            <button
+              type="button"
+              class="btn btn-secondary"
+              @click="closeMovementModal"
+              :disabled="savingMovement"
+            >
+              Batal
+            </button>
+            <button type="submit" class="btn btn-primary" :disabled="savingMovement">
+              <span v-if="savingMovement" class="spinner"></span>
+              <span>{{ savingMovement ? 'Menyimpan...' : 'Simpan Mutasi' }}</span>
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- Modal Riwayat Mutasi Stok -->
+    <div v-if="showHistoryModal" class="modal-backdrop" @click.self="closeHistoryModal">
+      <div class="modal-card modal-lg">
+        <div class="modal-header">
+          <h3>Riwayat Mutasi Stok</h3>
+          <button class="modal-close" @click="closeHistoryModal">×</button>
+        </div>
+
+        <div class="modal-body">
+          <div v-if="historyMaterial" class="material-summary">
+            <div>
+              <div class="font-bold text-dark">{{ historyMaterial.name }}</div>
+              <div class="text-muted text-sm">{{ historyMaterial.category }}</div>
+            </div>
+            <span :class="['stock-tag', historyMaterial.stock <= 10 ? 'stock-low' : 'stock-ok']">
+              Stok saat ini: {{ historyMaterial.stock }} {{ historyMaterial.unit || 'Pcs' }}
+            </span>
+          </div>
+
+          <div v-if="historyError" class="alert alert-error">
+            <span>{{ historyError }}</span>
+          </div>
+
+          <div v-if="loadingHistory" class="loading-state history-state">
+            <div class="spinner-large"></div>
+            <p>Memuat riwayat mutasi stok...</p>
+          </div>
+
+          <div v-else-if="movementHistory.length === 0" class="empty-state history-state">
+            <div class="empty-icon">📜</div>
+            <h3>Belum Ada Riwayat Mutasi</h3>
+            <p>Belum ada catatan barang masuk atau keluar untuk material ini.</p>
+          </div>
+
+          <div v-else class="table-responsive history-table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Waktu</th>
+                  <th>Tipe</th>
+                  <th>Jumlah</th>
+                  <th>Stok Akhir</th>
+                  <th>Kode Referensi</th>
+                  <th>Catatan</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="mov in movementHistory" :key="mov.id">
+                  <td class="text-sm font-mono">{{ formatDateTime(mov.created_at) }}</td>
+                  <td>
+                    <span :class="['badge', mov.type === 'in' ? 'badge-in' : 'badge-out']">
+                      {{ mov.type === 'in' ? 'Masuk (IN)' : 'Keluar (OUT)' }}
+                    </span>
+                  </td>
+                  <td :class="['font-mono font-bold', mov.type === 'in' ? 'qty-in' : 'qty-out']">
+                    {{ mov.type === 'in' ? '+' : '-' }}{{ mov.quantity }} {{ historyMaterial?.unit || 'Pcs' }}
+                  </td>
+                  <td>
+                    <span :class="['stock-tag', mov.stock_after <= 10 ? 'stock-low' : 'stock-ok']">
+                      {{ mov.stock_after }} {{ historyMaterial?.unit || 'Pcs' }}
+                    </span>
+                  </td>
+                  <td class="font-mono text-sm">{{ mov.reference_code || '-' }}</td>
+                  <td class="text-muted text-sm">{{ mov.note || '-' }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="modal-footer">
+          <button
+            v-if="historyMaterial"
+            type="button"
+            class="btn btn-primary"
+            @click="openMovementFromHistory"
+          >
+            🔄 Catat Mutasi
+          </button>
+          <button type="button" class="btn btn-secondary" @click="closeHistoryModal">
+            Tutup
+          </button>
+        </div>
+      </div>
+    </div>
   </div>
 </template>
 
@@ -298,6 +512,7 @@ import { ref, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import authService from '../services/auth'
 import materialService from '../services/material'
+import stockMovementService from '../services/stockMovement'
 
 const router = useRouter()
 
@@ -313,6 +528,7 @@ const selectedCategory = ref('')
 
 const toastMessage = ref('')
 const toastType = ref('success')
+const lowStockBanner = ref(null)
 
 const showModal = ref(false)
 const isEditing = ref(false)
@@ -320,6 +536,24 @@ const editingId = ref(null)
 
 const showDeleteModal = ref(false)
 const itemToDelete = ref(null)
+
+const showMovementModal = ref(false)
+const selectedMaterial = ref(null)
+const savingMovement = ref(false)
+const movementErrors = ref({})
+const initialMovementForm = {
+  type: 'in',
+  quantity: '',
+  reference_code: '',
+  note: ''
+}
+const movementForm = ref({ ...initialMovementForm })
+
+const showHistoryModal = ref(false)
+const historyMaterial = ref(null)
+const movementHistory = ref([])
+const loadingHistory = ref(false)
+const historyError = ref('')
 
 const availableCategories = [
   'Semen & Mortar',
@@ -499,9 +733,122 @@ const handleDelete = async () => {
     itemToDelete.value = null
     await fetchMaterials()
   } catch (error) {
-    showToast('Gagal menghapus data material.', 'error')
+    showDeleteModal.value = false
+    showToast(error.response?.data?.message || 'Gagal menghapus data material.', 'error')
   } finally {
     deleting.value = false
+  }
+}
+
+const isNoteLikelyRequired = computed(() => {
+  if (!selectedMaterial.value || movementForm.value.type !== 'out') return false
+  const qty = Number(movementForm.value.quantity)
+  if (Number.isNaN(qty) || qty <= 0) return false
+  return Number(selectedMaterial.value.stock) - qty <= 10
+})
+
+const formatDateTime = (isoString) => {
+  if (!isoString) return '-'
+  const date = new Date(isoString)
+  if (Number.isNaN(date.getTime())) return isoString
+  return new Intl.DateTimeFormat('id-ID', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit'
+  }).format(date)
+}
+
+const openMovementModal = (item) => {
+  selectedMaterial.value = item
+  movementForm.value = { ...initialMovementForm }
+  movementErrors.value = {}
+  showMovementModal.value = true
+}
+
+const closeMovementModal = () => {
+  showMovementModal.value = false
+  selectedMaterial.value = null
+  movementErrors.value = {}
+}
+
+const handleSaveMovement = async () => {
+  if (!selectedMaterial.value) return
+  savingMovement.value = true
+  movementErrors.value = {}
+
+  const rawQty = movementForm.value.quantity
+  const parsedQty = rawQty === '' || rawQty === null ? rawQty : Number(rawQty)
+  const payload = {
+    type: movementForm.value.type,
+    quantity: Number.isNaN(parsedQty) ? rawQty : parsedQty,
+    reference_code: movementForm.value.reference_code?.trim() || null,
+    note: movementForm.value.note?.trim() || null
+  }
+
+  try {
+    const materialSnapshot = selectedMaterial.value
+    const result = await stockMovementService.create(materialSnapshot.id, payload)
+
+    if (result.low_stock) {
+      lowStockBanner.value = {
+        materialName: materialSnapshot.name,
+        stockAfter: result.data.stock_after,
+        unit: materialSnapshot.unit || 'Pcs'
+      }
+    } else if (lowStockBanner.value?.materialName === materialSnapshot.name) {
+      lowStockBanner.value = null
+    }
+
+    const actionLabel = payload.type === 'in' ? 'masuk' : 'keluar'
+    showToast(
+      `Mutasi ${actionLabel} (${payload.quantity} ${materialSnapshot.unit || 'Pcs'}) untuk "${materialSnapshot.name}" berhasil dicatat. Stok kini: ${result.data.stock_after}.`
+    )
+    closeMovementModal()
+    await fetchMaterials()
+  } catch (error) {
+    if (error.response && error.response.status === 422) {
+      movementErrors.value = error.response.data.errors || {}
+    } else {
+      movementErrors.value = {
+        general: error.response?.data?.message || 'Gagal mencatat mutasi stok.'
+      }
+    }
+  } finally {
+    savingMovement.value = false
+  }
+}
+
+const openHistoryModal = async (item) => {
+  historyMaterial.value = item
+  movementHistory.value = []
+  historyError.value = ''
+  showHistoryModal.value = true
+  loadingHistory.value = true
+
+  try {
+    movementHistory.value = await stockMovementService.getByMaterial(item.id)
+  } catch (error) {
+    historyError.value = error.response?.data?.message || 'Gagal memuat riwayat mutasi stok.'
+  } finally {
+    loadingHistory.value = false
+  }
+}
+
+const closeHistoryModal = () => {
+  showHistoryModal.value = false
+  historyMaterial.value = null
+  movementHistory.value = []
+  historyError.value = ''
+}
+
+const openMovementFromHistory = () => {
+  const item = historyMaterial.value
+  closeHistoryModal()
+  if (item) {
+    openMovementModal(item)
   }
 }
 
@@ -848,6 +1195,7 @@ const handleLogout = async () => {
   display: flex;
   gap: 6px;
   justify-content: center;
+  flex-wrap: wrap;
 }
 
 .btn-action {
@@ -858,6 +1206,26 @@ const handleLogout = async () => {
   cursor: pointer;
   border: 1px solid transparent;
   transition: all 0.15s;
+}
+
+.btn-movement {
+  background-color: #eff6ff;
+  color: #1d4ed8;
+  border-color: #bfdbfe;
+}
+
+.btn-movement:hover {
+  background-color: #dbeafe;
+}
+
+.btn-history {
+  background-color: #f5f3ff;
+  color: #6d28d9;
+  border-color: #ddd6fe;
+}
+
+.btn-history:hover {
+  background-color: #ede9fe;
 }
 
 .btn-edit {
@@ -1108,6 +1476,98 @@ const handleLogout = async () => {
 
 @keyframes spin {
   to { transform: rotate(360deg); }
+}
+
+/* Stock movement UI additions */
+.low-stock-banner {
+  padding: 12px 16px;
+  border-radius: 8px;
+  margin-bottom: 16px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  font-size: 13px;
+  background-color: #fffbeb;
+  color: #92400e;
+  border: 1px solid #fcd34d;
+}
+
+.low-stock-banner-content {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.low-stock-icon {
+  font-size: 18px;
+  line-height: 1;
+}
+
+.alert {
+  padding: 10px 16px;
+  margin: 14px 22px 0 22px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.alert-error {
+  background-color: #fef2f2;
+  color: #991b1b;
+  border: 1px solid #fecaca;
+}
+
+.modal-lg {
+  max-width: 780px;
+}
+
+.material-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  margin-bottom: 16px;
+  border-radius: 8px;
+  background-color: #f8fafc;
+  border: 1px solid #e2e8f0;
+}
+
+.field-hint {
+  display: block;
+  font-size: 11px;
+  color: #64748b;
+  margin-top: 4px;
+}
+
+.history-state {
+  padding: 32px 16px;
+}
+
+.history-table-wrap {
+  max-height: 360px;
+  overflow-y: auto;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+}
+
+.badge-in {
+  background-color: #d1fae5;
+  color: #065f46;
+}
+
+.badge-out {
+  background-color: #fee2e2;
+  color: #991b1b;
+}
+
+.qty-in {
+  color: #059669;
+}
+
+.qty-out {
+  color: #dc2626;
 }
 </style>
 
