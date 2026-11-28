@@ -151,6 +151,13 @@ class MaterialController extends Controller
             ], 404);
         }
 
+        if ($material->stockMovements()->exists()) {
+            return response()->json([
+                'status' => 'error',
+                'message' => 'Material has stock movement history and cannot be deleted',
+            ], 409);
+        }
+
         $material->delete();
 
         return response()->json([
