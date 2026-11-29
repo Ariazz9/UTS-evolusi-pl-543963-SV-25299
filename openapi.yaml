@@ -1,0 +1,297 @@
+openapi: 3.0.3
+info:
+  title: TB Bangun Jaya API - Stock Movements
+  version: 1.0.0
+  description: |
+    Kontrak fitur pencatatan mutasi stok. Semua endpoint butuh Bearer token Sanctum.
+
+    Aturan bisnis POST (urutan pengecekan):
+    1. Validasi bentuk input (`type`, `quantity`, `reference_code`, `note`) -> 422.
+    2. Untuk `out`, jika `quantity` > stok saat ini -> 422 pada field `quantity`.
+    3. Untuk `out`, jika stok akhir <= 10 (`low_stock: true`), `note` wajib minimal 10 karakter
+       setelah di-trim -> 422 pada field `note`.
+
+    Riwayat bersifat immutable: PUT/PATCH/DELETE pada path ini dibalas 405.
+servers:
+  - url: http://localhost:8000
+    description: Backend langsung (docker compose)
+  - url: http://localhost
+    description: Lewat Nginx frontend (proxy /api/ ke backend)
+tags:
+  - name: Stock Movements
+  - name: Materials
+security:
+  - bearerAuth: []
+paths:
+  /api/materials/{id}/stock-movements:
+    parameters:
+      - $ref: '#/components/parameters/MaterialId'
+    get:
+      tags: [Stock Movements]
+      operationId: listStockMovements
+      summary: Riwayat mutasi stok satu material
+      description: Urut terbaru dulu (`created_at` desc, lalu `id` desc). Tanpa paginasi.
+      responses:
+        '200':
+          description: Daftar mutasi (array kosong jika belum ada).
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, data]
+                properties:
+                  status:
+                    type: string
+                    enum: [success]
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/StockMovement'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '404':
+          $ref: '#/components/responses/MaterialNotFound'
+    post:
+      tags: [Stock Movements]
+      operationId: createStockMovement
+      summary: Catat barang masuk/keluar dan perbarui stok
+      description: |
+        Membuat satu baris mutasi dan memperbarui `materials.stock` dalam satu transaksi database.
+        `user_id` diambil dari token, bukan dari body.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StockMovementInput'
+            examples:
+              barang_masuk:
+                summary: Barang masuk dengan nomor surat jalan
+                value:
+                  type: in
+                  quantity: 50
+                  reference_code: SJ-001
+              keluar_zona_stok_rendah:
+                summary: Barang keluar yang menyisakan stok <= 10
+                value:
+                  type: out
+                  quantity: 5
+                  note: Dipakai proyek ruko blok C
+      responses:
+        '201':
+          description: Mutasi tercatat dan stok material sudah diperbarui.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StockMovementCreated'
+              example:
+                status: success
+                message: Stock movement recorded successfully
+                data:
+                  id: 12
+                  material_id: 1
+                  user_id: 1
+                  type: out
+                  quantity: 5
+                  stock_after: 10
+                  reference_code: null
+                  note: Dipakai proyek ruko blok C
+                  created_at: '2026-11-29T07:15:00.000000Z'
+                low_stock: true
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '404':
+          $ref: '#/components/responses/MaterialNotFound'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+  /api/materials/{id}:
+    parameters:
+      - $ref: '#/components/parameters/MaterialId'
+    delete:
+      tags: [Materials]
+      operationId: deleteMaterial
+      summary: Hapus material (perilaku berubah karena fitur ini)
+      description: Material yang sudah punya riwayat mutasi tidak boleh dihapus.
+      responses:
+        '200':
+          description: Material terhapus.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, message]
+                properties:
+                  status:
+                    type: string
+                    enum: [success]
+                  message:
+                    type: string
+                    example: Material deleted successfully
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '404':
+          $ref: '#/components/responses/MaterialNotFound'
+        '409':
+          description: Material punya riwayat mutasi; tidak dihapus.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StatusMessageError'
+              example:
+                status: error
+                message: Material has stock movement history and cannot be deleted
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: Token dari POST /api/login.
+  parameters:
+    MaterialId:
+      name: id
+      in: path
+      required: true
+      description: ID material.
+      schema:
+        type: integer
+        minimum: 1
+        example: 1
+  responses:
+    Unauthenticated:
+      description: Token tidak ada atau tidak valid.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [message]
+            properties:
+              message:
+                type: string
+          example:
+            message: Unauthenticated.
+    MaterialNotFound:
+      description: Material dengan ID tersebut tidak ada.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/StatusMessageError'
+          example:
+            status: error
+            message: Material not found
+    ValidationError:
+      description: Input tidak valid atau melanggar aturan bisnis. Tidak ada baris yang dibuat dan stok tidak berubah.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ValidationError'
+          examples:
+            input_tidak_valid:
+              summary: quantity dan type tidak valid
+              value:
+                message: The given data was invalid.
+                errors:
+                  type: ['The selected type is invalid.']
+                  quantity: ['The quantity field must be at least 1.']
+            stok_tidak_cukup:
+              summary: out melebihi stok
+              value:
+                message: The given data was invalid.
+                errors:
+                  quantity: ['Insufficient stock. Current stock is 150, requested 151.']
+            note_wajib:
+              summary: stok akhir <= 10 tanpa catatan memadai
+              value:
+                message: The given data was invalid.
+                errors:
+                  note: ['A note of at least 10 characters is required when the remaining stock is 10 or below.']
+            reference_code_ganda:
+              summary: reference_code sudah dipakai
+              value:
+                message: The given data was invalid.
+                errors:
+                  reference_code: ['The reference code has already been taken.']
+  schemas:
+    StockMovementInput:
+      type: object
+      required: [type, quantity]
+      properties:
+        type:
+          type: string
+          enum: [in, out]
+        quantity:
+          type: integer
+          minimum: 1
+          description: Bilangan bulat >= 1.
+        reference_code:
+          type: string
+          nullable: true
+          maxLength: 50
+          description: Nomor nota/surat jalan. Opsional, unik di seluruh mutasi.
+        note:
+          type: string
+          nullable: true
+          maxLength: 500
+          description: Wajib (minimal 10 karakter setelah di-trim) jika mutasi `out` membuat stok akhir <= 10.
+    StockMovement:
+      type: object
+      required: [id, material_id, user_id, type, quantity, stock_after, reference_code, note, created_at]
+      properties:
+        id:
+          type: integer
+        material_id:
+          type: integer
+        user_id:
+          type: integer
+        type:
+          type: string
+          enum: [in, out]
+        quantity:
+          type: integer
+        stock_after:
+          type: integer
+          description: Stok material sesudah mutasi ini.
+        reference_code:
+          type: string
+          nullable: true
+        note:
+          type: string
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+    StockMovementCreated:
+      type: object
+      required: [status, message, data, low_stock]
+      properties:
+        status:
+          type: string
+          enum: [success]
+        message:
+          type: string
+        data:
+          $ref: '#/components/schemas/StockMovement'
+        low_stock:
+          type: boolean
+          description: true jika `stock_after` <= 10 (berlaku untuk `in` maupun `out`).
+    StatusMessageError:
+      type: object
+      required: [status, message]
+      properties:
+        status:
+          type: string
+          enum: [error]
+        message:
+          type: string
+    ValidationError:
+      type: object
+      required: [message, errors]
+      properties:
+        message:
+          type: string
+          example: The given data was invalid.
+        errors:
+          type: object
+          additionalProperties:
+            type: array
+            items:
+              type: string
