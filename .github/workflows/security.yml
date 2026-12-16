@@ -21,7 +21,7 @@ jobs:
         run: docker build -t tb-bangun-jaya-backend:scan ./backend
 
       - name: Scan Backend Image with Trivy
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: tb-bangun-jaya-backend:scan
           severity: CRITICAL,HIGH
@@ -32,7 +32,7 @@ jobs:
         run: docker build -t tb-bangun-jaya-frontend:scan ./frontend
 
       - name: Scan Frontend Image with Trivy
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: tb-bangun-jaya-frontend:scan
           severity: CRITICAL,HIGH
