@@ -1,0 +1,40 @@
+name: Security Scan (Trivy)
+
+on:
+  push:
+    branches:
+      - main
+      - dev
+  schedule:
+    - cron: '0 2 * * 1' # Tiap Senin pukul 02.00 UTC
+
+jobs:
+  trivy-scan:
+    name: Scan Docker Images (CRITICAL & HIGH)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Build Backend Image
+        run: docker build -t tb-bangun-jaya-backend:scan ./backend
+
+      - name: Scan Backend Image with Trivy
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: tb-bangun-jaya-backend:scan
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: '1'
+
+      - name: Build Frontend Image
+        run: docker build -t tb-bangun-jaya-frontend:scan ./frontend
+
+      - name: Scan Frontend Image with Trivy
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: tb-bangun-jaya-frontend:scan
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: '1'

@@ -10,3 +10,9 @@ dist-ssr/
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
+tests/
+__tests__/
+coverage/
+*.test.js
+*.spec.js
+*.md
