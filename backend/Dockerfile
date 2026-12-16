@@ -1,54 +1,63 @@
-# Base image dengan versi eksplisit (bukan latest) - dunglas/frankenphp:1.4.4-php8.2-bookworm
-# Memenuhi Soal 5.a dan Soal 7 (Nilai Tambahan FrankenPHP Server)
-FROM dunglas/frankenphp:1.4.4-php8.2-bookworm
+# ==========================================
+# Stage 1: Install Dependensi Composer (Production Only)
+# ==========================================
+FROM composer:2.8.5 AS vendor-stage
 
-# Environment variables dasar (tanpa rahasia/password/token sesuai Soal 5.d)
-ENV SERVER_NAME=":8000"
 ENV COMPOSER_ALLOW_SUPERUSER=1
 
-# Pasang binary Composer resmi (versi 2.8)
-COPY --from=composer:2.8 /usr/bin/composer /usr/bin/composer
-
-# Install paket sistem yang dibutuhkan (unzip & git untuk Composer)
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    unzip \
-    git \
-    && rm -rf /var/lib/apt/lists/*
-
-# Install ekstensi PHP yang dibutuhkan untuk Laravel dan basis data MySQL/SQLite
-RUN install-php-extensions \
-    pdo_mysql \
-    pdo_sqlite \
-    bcmath \
-    mbstring \
-    zip \
-    intl \
-    opcache
+RUN apk add --no-cache unzip git
 
 WORKDIR /app
 
-# Salin composer.json dan composer.lock terlebih dahulu agar cache layer Docker bekerja efektif (Soal 5.a)
 COPY composer.json composer.lock ./
 RUN composer install --no-dev --no-interaction --no-scripts --no-autoloader --prefer-dist
 
-# Salin konfigurasi Caddyfile untuk server FrankenPHP
-COPY Caddyfile /etc/caddy/Caddyfile
-
-# Salin seluruh kode aplikasi
 COPY . .
-
-# Buat autoloader teroptimasi
 RUN composer dump-autoload --optimize --no-dev
 
-# Atur izin kepemilikan folder storage dan cache
-RUN chown -R www-data:www-data storage bootstrap/cache \
-    && chmod -R 775 storage bootstrap/cache
+# ==========================================
+# Stage 2: Runtime Produksi dengan FrankenPHP (Alpine, Non-Root)
+# ==========================================
+FROM dunglas/frankenphp:1.4.4-php8.2-alpine AS production-stage
 
-# Siapkan entrypoint script untuk auto-migration saat docker compose up
-COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
-RUN chmod +x /usr/local/bin/docker-entrypoint.sh
+ENV SERVER_NAME=":8000"
+
+RUN apk upgrade --no-cache \
+    && apk add --no-cache curl \
+    && install-php-extensions \
+        pdo_mysql \
+        pdo_sqlite \
+        bcmath \
+        mbstring \
+        zip \
+        intl \
+        opcache
+
+WORKDIR /app
+
+COPY Caddyfile /etc/caddy/Caddyfile
+COPY --chown=www-data:www-data --from=vendor-stage /app /app
+COPY --chmod=755 docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
+
+RUN mkdir -p /data/caddy /config/caddy \
+        storage/framework/cache/data \
+        storage/framework/sessions \
+        storage/framework/views \
+        storage/logs \
+        bootstrap/cache \
+    && chown -R www-data:www-data /app/storage /app/bootstrap/cache /data /config \
+    && chmod -R 775 /app/storage /app/bootstrap/cache
+
+RUN apk add --no-cache libcap \
+    && setcap -r /usr/local/bin/frankenphp \
+    && apk del libcap
+
+USER www-data
 
 EXPOSE 8000
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+    CMD curl -f http://localhost:8000/health || exit 1
 
 ENTRYPOINT ["/usr/local/bin/docker-entrypoint.sh"]
 CMD ["frankenphp", "run", "--config", "/etc/caddy/Caddyfile"]
