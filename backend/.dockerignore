@@ -12,3 +12,6 @@ tests/
 storage/logs/*.log
 .phpunit.result.cache
 .phpunit.cache
+phpunit.xml
+*.md
+postman_collection.json
